@@ -5,13 +5,14 @@
 ## סטטוסים
 
 ### תיקון מערכתי של חיוב חישוקים מהגדרת ברירת מחדל ישנה — 29.11.2026
-- status: in_progress
+- status: done
 - owner: codex
 - input: order 130 contains three hoop items (78 units), but its saved builtin s10 policy omits hoop processing; user explicitly requests correcting the phenomenon across the system.
 - ownership: Steel/Rebar commercial policy resolution; Orders consumes that policy for its existing shared commercial summary.
 - output: correct the builtin hoop default for new/manual geometry, recover only the identifiable untouched legacy builtin policy, and use the same result in editor, intake and order/print/delivery summaries.
 - DB/API/events: no schema, route, permission, inventory or production writes; read-time compatibility preserves stored snapshots and issued documents. Explicit shared/custom policies remain authoritative.
 - DoD: reproduce the three hoop cases, verify material/cutting/bending and 78 hoop units without duplication; test custom policies, non-hoops, chairs and rings; HTTP order/A4/delivery parity, full suite, deployment and live order verification.
+- verification: isolated live-base release 51ae638 passed all 1,584 tests (zero failures/skips), deployed live as dep-dc5rim6c6qcc73a5jv60. Browser verified 78 units in order 130 and its delivery draft, 114 units in order 129, and corrected old/new editor billing. Order 130 retains 23 rows, original dimensions/counts/status and 7,592.09/4,938.75/1,858.34 kg material/cutting/bending. Public assets match, health 200, anonymous order access 401, no new error logs. PR #55 merged as e81201e; unrelated pending portal changes excluded from live release. Render auto-deploy restored to its original On Commit setting.
 
 ### אמינות שמירת שקילת איכות ובדיקת הנתיב למסד הנתונים — 18.11.2026
 - status: done
