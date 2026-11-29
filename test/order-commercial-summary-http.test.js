@@ -89,6 +89,38 @@ test('order API, A4 and delivery certificate share the computed commercial summa
   assert.match(delivery, /ברזל:<\/span><span class="sum-val">10\.00/);
   assert.match(delivery, /חיתוך:<\/span><span class="sum-val">10\.00/);
   assert.doesNotMatch(delivery, /חיתוך:<\/span><span class="sum-val">[^<]*יח/);
+
+  await t.test('legacy builtin hoop policies are consistent in order, A4 and delivery without rewriting items', async () => {
+    const hoopOrderId = db.prepare("INSERT INTO orders (order_num,customer_id,channel,status,total_weight) VALUES ('LEGACY-HOOP-SUMMARY',?,'משרד','ממתין',63)").run(customerId).lastInsertRowid;
+    const hoopPalletId = db.prepare('INSERT INTO pallets (order_id,pallet_num,total_weight) VALUES (?,1,63)').run(hoopOrderId).lastInsertRowid;
+    for (const [index, sides] of [[150,340,1290,340,1290,150], [150,240,1240,240,1240,150], [100,290,390,290,390,100]].entries()) {
+      const snapshot = {
+        family: 'bars', shapeType: 's10',
+        catalogIdentity: { source: 'builtin', id: 's10', itemCode: '10', version: 1 },
+        billingPolicy: { version: 1, lines: ['material_by_steel_type','cutting_kg','bending_kg'], cuttingMode: 'always' },
+        data: { sides, angles: [90,90,90,90,90], diameter: 10 },
+      };
+      const segments = sides.map((length_mm, index) => ({ length_mm, angle_deg: index < 5 ? 90 : 0 }));
+      db.prepare(`INSERT INTO items (pallet_id,order_id,shape_name,diameter,segments,total_length_mm,quantity,total_weight,status,shape_snapshot_json) VALUES (?,?,'צורה 10',10,?,?,26,?,'ממתין',?)`)
+        .run(hoopPalletId, hoopOrderId, JSON.stringify(segments), sides.reduce((sum,n)=>sum+n,0), 20+index, JSON.stringify(snapshot));
+    }
+    const savedBefore = db.prepare('SELECT * FROM items WHERE order_id=? ORDER BY id').all(hoopOrderId);
+    const response = await request(`/api/orders/${hoopOrderId}`, { headers });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.commercial_summary.lines.find(line=>line.key==='hoops_units').value, 78);
+    assert.equal(body.commercial_summary.material_weight_kg, 63);
+    for (const route of ['print-a4', 'delivery-certificate?waste3=0']) {
+      const printed = await request(`/api/orders/${hoopOrderId}/${route}`, { headers });
+      assert.equal(printed.status, 200);
+      const html = await printed.text();
+      assert.match(html, /data-commercial-summary-line="hoops_units"/);
+      assert.match(html, /עיבוד חישוקים/);
+      const hoopMarkup = html.match(/data-commercial-summary-line="hoops_units"[\s\S]{0,300}/)?.[0] || '';
+      assert.match(hoopMarkup, /78(?:\.00)?\s*(?:יח|&#1497;)/);
+    }
+    assert.deepEqual(db.prepare('SELECT * FROM items WHERE order_id=? ORDER BY id').all(hoopOrderId), savedBefore);
+  });
 });
 
 test('order summary drilldown opens only on double-click and contributor navigation also requires double-click', () => {

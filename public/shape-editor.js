@@ -1908,7 +1908,7 @@ function buildShapeDataContractV2(shape) {
     validation,
     extra: {
       ...(window.IronBendShapeCommercial ? {
-        billingPolicy: window.IronBendShapeCommercial.normalizePolicy(safeShape.billingPolicy)
+        billingPolicy: window.IronBendShapeCommercial.resolvePolicy(safeShape).policy
           || window.IronBendShapeCommercial.defaultPolicy(safeShape),
         catalogIdentity: safeShape.catalogIdentity ? JSON.parse(JSON.stringify(safeShape.catalogIdentity)) : null,
         productRecognition: safeShape.productRecognition ? JSON.parse(JSON.stringify(safeShape.productRecognition)) : null,
@@ -4122,7 +4122,7 @@ class ShapeEditorModal {
 
   _currentBillingPolicy() {
     const commercial = window.IronBendShapeCommercial;
-    return commercial?.normalizePolicy(this.current?.billingPolicy) || commercial?.defaultPolicy(this.current || {});
+    return commercial?.resolvePolicy(this.current || {}).policy || commercial?.defaultPolicy(this.current || {});
   }
 
   _renderBillingBasis(contract) {

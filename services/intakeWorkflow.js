@@ -533,7 +533,7 @@ function buildIntakeShapeSnapshot(item = {}, normalized = {}) {
   const data = shapeType === 'spiral'
     ? { diameter, spiralDiameterMm: spiral.spiralDiameterMm, spiralTurns: spiral.turns }
     : { sides, angles, diameter };
-  const billingPolicy = shapeCommercial.normalizePolicy(item.shapeSnapshot?.billingPolicy);
+  const billingPolicy = shapeCommercial.resolvePolicy(item.shapeSnapshot || {}).policy;
   if (billingPolicy) data.steelFinish = shapeCommercial.steelFinish(item, item.shapeSnapshot);
   const generic = shapeType === 'spiral'
     ? {

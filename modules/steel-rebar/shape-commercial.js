@@ -50,13 +50,39 @@
     if (type === 'ring' || shape.specialty === 'ring') lines.push('bending_kg', 'rings_units');
     else if (shape.family === 'spirals') lines.push('spiral_processing_kg');
     else if (type === 'bench_bar' || id === 's15') lines.push('bending_kg', 'chairs_units');
-    else if (['closed_stirrup', 'stirrup', 'hoop'].includes(type) || ['s8', 's9'].includes(id) || shape.category === 'חישוק') lines.push('bending_kg', 'hoops_units');
+    else if (['closed_stirrup', 'stirrup', 'hoop'].includes(type) || ['s8', 's9', 's10'].includes(id) || shape.category === 'חישוק') lines.push('bending_kg', 'hoops_units');
     else {
       if ((shape.sides || []).length > 1 || (shape.angles || []).length > 0) lines.push('bending_kg');
       else cuttingMode = 'non_standard';
       if (shape.category === 'ציפורים') lines.push('lifting_units');
     }
     return { version: 1, lines, cuttingMode };
+  }
+  function resolvePolicy(shape = {}) {
+    const policy = normalizePolicy(shape.billingPolicy);
+    if (!policy) return { policy: null, correction: null };
+    const identity = shape.catalogIdentity || {};
+    const data = shape.data || shape;
+    const sides = data.sides, angles = data.angles;
+    // The original built-in six-side rectangular hoop accidentally inherited
+    // ordinary bar billing. Recover that precise default, never an operator's
+    // shared/custom catalogue policy or a different geometry carrying its code.
+    const originalBuiltin = identity.source === 'builtin' && identity.id === 's10'
+      && Number(identity.version) === 1 && (!identity.itemCode || identity.itemCode === '10')
+      && shape.shapeType === 's10' && shape.family === 'bars';
+    const originalPolicy = policy.cuttingMode === 'always' && policy.lines.length === 3
+      && ['material_by_steel_type', 'cutting_kg', 'bending_kg'].every(key => policy.lines.includes(key));
+    const rectangularHoop = !shape.is3d && !data.is3d && !data.is_3d
+      && Array.isArray(sides) && sides.length === 6
+      && sides.every(value => typeof value === 'number' && Number.isFinite(value) && value > 0)
+      && Math.abs(sides[1] - sides[3]) < 0.001 && Math.abs(sides[2] - sides[4]) < 0.001
+      && Array.isArray(angles) && angles.length === 5
+      && angles.every(value => value === 90);
+    if (originalBuiltin && originalPolicy && rectangularHoop) return {
+      policy: { ...policy, lines: [...policy.lines, 'hoops_units'] },
+      correction: 'builtin_s10_hoop_units_v1',
+    };
+    return { policy, correction: null };
   }
   function steelFinish(item = {}, snapshot = {}) {
     const data = snapshot.data || {};
@@ -80,5 +106,5 @@
         value: line.unit === 'kg' ? Number(weightKg) || 0 : Number(quantity) || 0 };
     });
   }
-  return { BUILTIN_CODES, numericItemCode, LINE_DEFINITIONS, POLICY_LINES, normalizePolicy, defaultPolicy, steelFinish, resolvedLines, explain };
+  return { BUILTIN_CODES, numericItemCode, LINE_DEFINITIONS, POLICY_LINES, normalizePolicy, defaultPolicy, resolvePolicy, steelFinish, resolvedLines, explain };
 });

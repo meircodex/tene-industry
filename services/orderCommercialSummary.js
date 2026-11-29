@@ -168,7 +168,7 @@ function classifyOrderItem(item = {}) {
   const pileBreakdown = pileCageBreakdown(item, snapshot);
   const { weightKg, source: weightSource } = effectiveItemWeight(item, pileBreakdown);
   const lengthMm = positive(productionCards.shapeTotalLengthMmFromItem(item) ?? item.total_length_mm);
-  const policy = commercial.normalizePolicy(snapshot.billingPolicy);
+  const { policy, correction } = commercial.resolvePolicy(snapshot);
   if (policy) {
     const steelType = commercial.steelFinish(item, snapshot);
     const lines = commercial.resolvedLines(policy, { steelType, lengthMm });
@@ -177,7 +177,8 @@ function classifyOrderItem(item = {}) {
         : lines.includes('mesh_kg') ? 'mesh' : lines.includes('lift_packages_kg') ? 'lift_package'
           : lines.includes('bending_kg') ? 'bent_rebar' : 'straight_rebar';
     return { kind, weightKg, weightSource, quantity, lengthMm, pileBreakdown, lines,
-      steelType, billingPolicy: policy, billingSource: 'saved_shape_policy',
+      steelType, billingPolicy: policy, billingSource: correction ? 'recovered_builtin_shape_policy' : 'saved_shape_policy',
+      billingPolicyCorrection: correction,
       catalogIdentity: snapshot.catalogIdentity || null,
       billingBasis: commercial.explain(policy, { steelType, lengthMm, weightKg, quantity }) };
   }
@@ -278,6 +279,7 @@ function contributorFor(item, classification, lineNo) {
     material_source_basis: classification.materialSourceBasis || null,
     classification: classification.kind,
     billing_source: classification.billingSource || 'legacy_classification',
+    billing_policy_correction: classification.billingPolicyCorrection || null,
     steel_type: classification.steelType || null,
     catalog_identity: classification.catalogIdentity || null,
     pile_components: classification.pileBreakdown?.components || [],
