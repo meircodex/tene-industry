@@ -4,6 +4,15 @@
 
 ## סטטוסים
 
+### תיקון מערכתי של חיוב חישוקים מהגדרת ברירת מחדל ישנה — 29.11.2026
+- status: in_progress
+- owner: codex
+- input: order 130 contains three hoop items (78 units), but its saved builtin s10 policy omits hoop processing; user explicitly requests correcting the phenomenon across the system.
+- ownership: Steel/Rebar commercial policy resolution; Orders consumes that policy for its existing shared commercial summary.
+- output: correct the builtin hoop default for new/manual geometry, recover only the identifiable untouched legacy builtin policy, and use the same result in editor, intake and order/print/delivery summaries.
+- DB/API/events: no schema, route, permission, inventory or production writes; read-time compatibility preserves stored snapshots and issued documents. Explicit shared/custom policies remain authoritative.
+- DoD: reproduce the three hoop cases, verify material/cutting/bending and 78 hoop units without duplication; test custom policies, non-hoops, chairs and rings; HTTP order/A4/delivery parity, full suite, deployment and live order verification.
+
 ### אמינות שמירת שקילת איכות ובדיקת הנתיב למסד הנתונים — 18.11.2026
 - status: done
 - owner: codex
