@@ -1,4 +1,5 @@
 const express = require('express');
+const { createIntakeReviewDocumentService } = require('../services/intakeReviewDocument');
 
 function required(name, value) {
   if (value === undefined || value === null) throw new Error(`routes/bvbs missing dependency: ${name}`);
@@ -19,6 +20,31 @@ module.exports = function createBvbsRouter(deps) {
   const industry = required('industry', deps.industry);
   const generateOrderNum = required('generateOrderNum', deps.generateOrderNum);
   const wsBroadcast = required('wsBroadcast', deps.wsBroadcast);
+
+  const review = createIntakeReviewDocumentService(db);
+  router.get('/bvbs/intake/:id/machines/:machineId', requireAnyRole(['office', 'manager', 'admin']), (req, res) => {
+    const document = db.prepare('SELECT * FROM intake_log WHERE id=?').get(req.params.id);
+    if (!document || document.status === 'rejected') return res.status(404).json({ error: 'מסמך הקליטה אינו זמין לייצוא' });
+    try {
+      const { parsed, rows, machines } = review.detail(document);
+      const machine = machines.find(item => item.id === Number(req.params.machineId));
+      if (!machine) return res.status(404).json({ error: 'המכונה אינה זמינה לייצוא' });
+      const selected = rows.filter(row => row.machineId === machine.id);
+      if (!selected.length || selected.some(row => row.issues.length)) {
+        return res.status(422).json({ error: 'יש לפתור את הבעיות בשורות ששויכו למכונה לפני הייצוא' });
+      }
+      const data = industry.exportMachineBatch(selected.map(row => ({
+        ...row,
+        geometryType: ['cutting', 'bending'].includes(row.operation) ? 'bar2d' : row.operation,
+        project: parsed.project_number, drawing: parsed.drawing_number, revision: parsed.drawing_revision,
+      })), machine.format);
+      return res.set('Cache-Control', 'no-store').set('Content-Type', data.contentType)
+        .attachment(`intake-${document.id}-machine-${machine.id}.${data.extension}`).send(data.content);
+    } catch (error) {
+      return res.status(error instanceof RangeError ? 422 : 500)
+        .json({ error: error instanceof RangeError ? error.message : 'ייצוא הקובץ נכשל' });
+    }
+  });
 
   router.post('/bvbs/parse', requireAnyRole(['office', 'manager', 'admin']), upload.single('file'), (req, res) => {
     try {

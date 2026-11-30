@@ -1,0 +1,17 @@
+.intake-settings main { max-width: 1100px; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.settings-list { margin: 0; padding: 0; list-style: none; }
+.settings-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 12px; border-bottom: 1px solid var(--ib-line); align-items: start; overflow-wrap: anywhere; }
+.settings-entry:last-child { border-bottom: 0; }
+.settings-entry p { margin: 0; color: var(--ib-muted); }
+.settings-entry-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.settings-state { font-size: var(--ib-fs-meta); color: var(--ib-muted); margin-inline-start: 8px; }
+.settings-wide, .settings-ref-help { grid-column: 1 / -1; }
+.settings-ref-help { margin: 0; color: var(--ib-muted); }
+.intake-settings select, #edit-dialog select {
+  display: block; width: 100%; min-height: var(--ib-control); padding: 5px;
+  border: 1px solid var(--ib-line-strong); color: var(--ib-ink); background: var(--ib-surface); font: inherit;
+}
+@media (max-width: 680px) {
+  .settings-grid, .settings-entry { grid-template-columns: minmax(0, 1fr); }
+}

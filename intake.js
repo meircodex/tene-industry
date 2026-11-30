@@ -3,6 +3,8 @@
 const axios = require('axios');
 const fs    = require('fs');
 const path  = require('path');
+const { parseSteelDocument } = require('./services/steelDocumentParser');
+const { extractPdfWordsFromBuffer } = require('./services/pdfWordExtractor');
 
 // ── OCR – Google Cloud Vision ─────────────────────────────────────
 async function runOCR(imageBuffer, options = {}) {
@@ -97,11 +99,11 @@ function parseWhatsAppMessage(messageBody) {
 }
 
 // ── Send WhatsApp message ─────────────────────────────────────────
-async function sendWhatsApp(toPhone, message) {
-  const token   = process.env.WHATSAPP_TOKEN;
-  const phoneId = process.env.WHATSAPP_PHONE_ID;
+async function sendWhatsApp(toPhone, message, cfg) {
+  const token   = cfg ? cfg.token : process.env.WHATSAPP_TOKEN;
+  const phoneId = cfg ? cfg.phoneId : process.env.WHATSAPP_PHONE_ID;
   if (!token || !phoneId) {
-    console.log('[WhatsApp] Not configured. Would send to', toPhone, ':', message);
+    if (!cfg) console.log('[WhatsApp] Not configured. Would send to', toPhone, ':', message);
     return null;
   }
 
@@ -181,8 +183,57 @@ ${text.slice(0, 3000)}`;
   }
 }
 
+const EMAIL_ATTACHMENT_MAX = 10 * 1024 * 1024;
+const EMAIL_ATTACHMENT_TYPES = new Map([
+  ['application/pdf', 'pdf'], ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'],
+]);
+
+function attachmentParts(node) {
+  if (!node) return [];
+  if (Array.isArray(node.childNodes) && node.childNodes.length) return node.childNodes.flatMap(attachmentParts);
+  if (!node.part || !EMAIL_ATTACHMENT_TYPES.has(node.type)
+      || !(node.disposition === 'attachment' || node.dispositionParameters?.filename || node.parameters?.name)) return [];
+  return [node];
+}
+
+async function downloadEmailDocuments(client, uid, parts, visionKey) {
+  if (parts.length > 10) throw new Error('מספר הקבצים המצורפים חורג ממגבלת הקליטה');
+  const documents = [];
+  for (const part of parts) {
+    if (part.size > EMAIL_ATTACHMENT_MAX) throw new Error('קובץ מצורף חורג ממגבלת הקליטה');
+    const { meta, content } = await client.download(String(uid), part.part, { uid: true, maxBytes: EMAIL_ATTACHMENT_MAX + 1 });
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of content) {
+      size += chunk.length;
+      if (size > EMAIL_ATTACHMENT_MAX) throw new Error('קובץ מצורף חורג ממגבלת הקליטה');
+      chunks.push(chunk);
+    }
+    if (!size) throw new Error('קובץ מצורף ריק');
+    const file = Buffer.concat(chunks);
+    const fileName = String(meta.filename || part.dispositionParameters?.filename || part.parameters?.name
+      || 'attachment.' + EMAIL_ATTACHMENT_TYPES.get(part.type)).split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 240);
+    const isPdf = part.type === 'application/pdf';
+    let text = '';
+    let parsed = {};
+    try {
+      const recognized = isPdf ? await extractPdfWordsFromBuffer(file) : visionKey ? await runOCR(file, { apiKey: visionKey }) : null;
+      if (recognized) {
+        text = recognized.fullText;
+        const document = parseSteelDocument({ text, pages: recognized.pages, fileName });
+        parsed = document.items.length ? document : parseOCRText(text);
+      }
+    } catch {
+      // Keep the original available for manual review if extraction fails.
+    }
+    documents.push({ part: part.part, type: part.type, fileName, text, parsed,
+      dataUrl: `data:${part.type};base64,${file.toString('base64')}` });
+  }
+  return documents;
+}
+
 // ── Email polling ─────────────────────────────────────────────────
-// cfg: { host, user, pass, port, geminiKey }
+// cfg: { host, user, pass, port, geminiKey, reportFailures }
 async function pollEmail(db, cfg = {}) {
   const host = cfg.host || process.env.EMAIL_IMAP_HOST;
   const user = cfg.user || process.env.EMAIL_IMAP_USER;
@@ -203,15 +254,21 @@ async function pollEmail(db, cfg = {}) {
   });
 
   const results = [];
+  let connected = false;
   try {
     await client.connect();
-    const lock = await client.getMailboxLock('INBOX');
+    connected = true;
+    const lock = await client.getMailboxLock(cfg.folder || 'INBOX');
     try {
       const since = new Date(Date.now() - 86400000); // last 24h
-      const msgs  = await client.search({ seen: false, since });
+      const byUid = cfg.channelId ? { uid: true } : undefined;
+      const msgs  = await client.search({ seen: false, since }, byUid);
 
       for (const uid of msgs.slice(0, 10)) {
-        const msg    = await client.fetchOne(uid, { source: true, envelope: true });
+        const msg = await client.fetchOne(uid, cfg.channelId
+          ? { source: { start: 0, maxLength: 16384 }, envelope: true, bodyStructure: true }
+          : { source: true, envelope: true }, byUid);
+        if (!msg?.source) continue;
         const source = msg.source.toString('utf-8');
 
         // Extract plain text body
@@ -221,31 +278,64 @@ async function pollEmail(db, cfg = {}) {
         const from    = msg.envelope?.from?.[0]?.address || '';
         const subject = msg.envelope?.subject || '';
 
+        const externalId = String(msg.envelope?.messageId || JSON.stringify([cfg.folder || 'INBOX', String(client.mailbox?.uidValidity ?? ''), uid]));
+        const parts = cfg.channelId ? attachmentParts(msg.bodyStructure) : [];
+        if (parts.length) {
+          const docs = await downloadEmailDocuments(client, uid, parts, cfg.visionKey);
+          const sourceSystem = 'imap:' + cfg.channelId;
+          const stored = db.transaction(() => docs.flatMap(doc => {
+            const parsed = { ...doc.parsed, from, subject, source: 'email' };
+            const outcome = db.prepare(`INSERT INTO intake_log
+              (source,source_system,external_id,raw_content,parsed_data,original_filename,original_mime,original_data_url,status)
+              VALUES ('email',?,?,?,?,?,?,?,'pending_review') ON CONFLICT DO NOTHING`)
+              .run(sourceSystem, JSON.stringify([externalId, doc.part]), (doc.text || bodyText).slice(0, 3000),
+                JSON.stringify(parsed), doc.fileName, doc.type, doc.dataUrl);
+            return outcome.changes ? [parsed] : [];
+          })).immediate();
+          results.push(...stored);
+          await client.messageFlagsAdd(uid, ['\\Seen'], byUid);
+          continue;
+        }
+
         // Classify with Gemini
         const gemini = await classifyEmailWithGemini(`נושא: ${subject}\n\n${bodyText}`, geminiKey);
 
+        if (cfg.reportFailures && typeof gemini?.is_order !== 'boolean') {
+          throw new Error('סיווג הודעת הדואר נכשל. ההודעה נשארה בתיבה לסקירה');
+        }
         if (!gemini || !gemini.is_order) {
           // Not an order — mark as seen and skip
-          await client.messageFlagsAdd(uid, ['\\Seen']);
+          await client.messageFlagsAdd(uid, ['\\Seen'], byUid);
           console.log(`[Email] לא הזמנה: "${subject}" מ-${from}`);
           continue;
         }
 
         // It's an order → save to intake_log as pending_review
         const parsed = { ...gemini, from, subject, source: 'email' };
-        db.prepare(`INSERT INTO intake_log (source, raw_content, parsed_data, status) VALUES (?,?,?,?)`)
-          .run('email', bodyText, JSON.stringify(parsed), 'pending_review');
+        if (cfg.channelId) {
+          const saved = db.prepare(`INSERT INTO intake_log (source,source_system,external_id,raw_content,parsed_data,status)
+            VALUES ('email',?,?,?,?,'pending_review') ON CONFLICT DO NOTHING`)
+            .run('imap:' + cfg.channelId, externalId, bodyText, JSON.stringify(parsed));
+          if (saved.changes) results.push(parsed);
+        } else {
+          db.prepare(`INSERT INTO intake_log (source, raw_content, parsed_data, status) VALUES (?,?,?,?)`)
+            .run('email', bodyText, JSON.stringify(parsed), 'pending_review');
+          results.push(parsed);
+        }
 
-        results.push(parsed);
-        await client.messageFlagsAdd(uid, ['\\Seen']);
-        console.log(`[Email] הזמנה זוהתה: "${subject}" מ-${from}`);
+        await client.messageFlagsAdd(uid, ['\\Seen'], byUid);
+        if (!cfg.channelId) console.log(`[Email] הזמנה זוהתה: "${subject}" מ-${from}`);
       }
     } finally {
       lock.release();
     }
-    await client.logout();
   } catch (err) {
-    console.error('[Email] שגיאה:', err.message);
+    if (!cfg.channelId) console.error('[Email] שגיאה:', err.message);
+    if (cfg.reportFailures) throw err;
+  } finally {
+    if (connected) await client.logout().catch(error => {
+      if (!cfg.channelId) console.error('[Email] שגיאת ניתוק:', error.message);
+    });
   }
   return results;
 }

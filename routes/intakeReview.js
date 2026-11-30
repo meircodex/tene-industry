@@ -10,6 +10,12 @@ const {
   normalizeExternalCode,
 } = require('../services/externalShapeCodeMap');
 const { getShapeTemplateByInternalCode } = require('../services/shapeTemplateRegistry');
+const { createIntakeReviewDocumentService } = require('../services/intakeReviewDocument');
+const { ORDER_STATUS } = require('../status-contracts');
+const { canManagerApproveOrder, assertOrderStatusTransition } = require('../services/orderContracts');
+const { writeOrderStatusTransition } = require('../services/orderProductionStatus');
+const orderStatusUndo = require('../services/orderStatusUndo');
+const reviewDiameters = new Set(require('../modules/steel-rebar/weights').VALID_DIAMETERS);
 
 function required(name, value) {
   if (value === undefined || value === null) throw new Error(`routes/intakeReview missing dependency: ${name}`);
@@ -26,6 +32,7 @@ module.exports = function createIntakeReviewRouter(deps) {
   const intakeToOrderPayload = required('intakeToOrderPayload', deps.intakeToOrderPayload);
   const intakeWorkflow = required('intakeWorkflow', deps.intakeWorkflow);
   const intake = required('intake', deps.intake);
+  const documentReview = createIntakeReviewDocumentService(db);
 
   function parseStoredIntake(row) {
     try {
@@ -215,6 +222,54 @@ module.exports = function createIntakeReviewRouter(deps) {
     res.json(db.prepare(sql).all(...(status ? [status] : [])).map(enrichIntakeRow));
   });
 
+  router.get('/intake/review-documents', requireAnyRole(['office', 'manager', 'admin']), (req, res) => {
+    const rows = db.prepare(`
+      SELECT il.id, il.source, il.status, il.created_at, il.original_filename, il.original_mime,
+        CASE WHEN json_valid(il.parsed_data) THEN json_extract(il.parsed_data,'$.subject') END AS subject,
+        CASE WHEN json_valid(il.parsed_data) THEN json_extract(il.parsed_data,'$.from') END AS sender,
+        CASE WHEN il.order_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM intake_document_versions dv WHERE dv.intake_id=il.id AND dv.version>1 AND dv.locked_at IS NULL
+        ) THEN 1 ELSE 0 END AS revised
+      FROM intake_log il ORDER BY il.created_at DESC, il.id DESC LIMIT 100
+    `).all();
+    res.json(rows);
+  });
+
+  function documentResponse(row, review, role) {
+    const { parsed, machines, ...visible } = review;
+    const customer = enrichIntakeRow({ ...row, parsed_data: JSON.stringify(parsed) }).customer_match?.customer;
+    return {
+      ...visible, id: row.id, orderId: row.order_id, status: row.status, canSendToProduction: canManagerApproveOrder(role),
+      customerName: customer?.name || parsed.customer_name || parsed.customerName || parsed.customer?.name || null,
+      subject: parsed.subject || null, sender: parsed.from || null,
+      source: {
+        filename: row.original_filename, mime: row.original_mime, dataUrl: row.original_data_url,
+        text: row.raw_content, createdAt: row.created_at,
+      },
+    };
+  }
+
+  router.get('/intake/:id/review-document', requireAnyRole(['office', 'manager', 'admin']), (req, res) => {
+    const row = db.prepare('SELECT * FROM intake_log WHERE id=?').get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'הקליטה לא נמצאה' });
+    res.set('Cache-Control', 'no-store').json(documentResponse(row, documentReview.detail(row), req.userRole));
+  });
+
+  router.post('/intake/:id/review-document', requireAnyRole(['office', 'manager', 'admin']), (req, res) => {
+    try {
+      const result = db.transaction(() => {
+        const row = db.prepare('SELECT * FROM intake_log WHERE id=?').get(req.params.id);
+        if (!row) return null;
+        const actor = { id: req.auth?.sub || req.userId, name: req.auth?.display_name || req.auth?.username || req.userRole || 'מפעיל' };
+        return documentResponse(row, documentReview.edit(row, req.body || {}, actor), req.userRole);
+      }).immediate();
+      if (!result) return res.status(404).json({ error: 'הקליטה לא נמצאה' });
+      res.json(result);
+    } catch (error) {
+      res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'שמירת התיקון נכשלה' });
+    }
+  });
+
   function itemNeedsPostOrderReview(item) {
     const status = String(item.review_status || '').trim().toLowerCase();
     if (status === 'approved') return false;
@@ -296,6 +351,9 @@ module.exports = function createIntakeReviewRouter(deps) {
     const row = db.prepare('SELECT * FROM intake_log WHERE id=?').get(req.params.id);
     if (!row) return res.status(404).json({ error: 'Intake row not found' });
     if (row.order_id) {
+      if (req.body?.reviewToken !== undefined && !documentReview.current(row).locked) {
+        return res.status(409).json({ error: 'קיימת הזמנה מאושרת למסמך. הגרסה החדשה נשמרה כטיוטה' });
+      }
       const order = db.prepare('SELECT order_num FROM orders WHERE id=?').get(row.order_id);
       if (row.status !== 'approved') {
         db.prepare('UPDATE intake_log SET status=? WHERE id=?').run('approved', row.id);
@@ -303,9 +361,14 @@ module.exports = function createIntakeReviewRouter(deps) {
       return res.json({ success: true, orderId: row.order_id, orderNum: order?.order_num, alreadyApproved: true });
     }
     try {
+      const reviewToken = req.body?.reviewToken;
+      const review = reviewToken === undefined ? null : documentReview.forApproval(row, reviewToken);
+      if (review && !canManagerApproveOrder(req.userRole)) {
+        return res.status(403).json({ error: 'שליחה לייצור מחייבת הרשאת מנהל' });
+      }
       const originalParsed = parseStoredIntake(row);
       const parsed = intakeWorkflow.withStructuredReviewNotes(
-        parsedOverride(originalParsed, req.body?.parsed_data),
+        review?.approvedParsed || parsedOverride(originalParsed, req.body?.parsed_data),
         { sourceIdentity: sourceIdentityForRow(row) }
       );
       const body = req.body || {};
@@ -315,7 +378,8 @@ module.exports = function createIntakeReviewRouter(deps) {
         phone: body.customer_phone || null,
         email: body.customer_email || null,
       } : null;
-      const validationErrors = intakeWorkflow.intakeApprovalErrors(parsed);
+      const orderInput = review?.orderInput || parsed;
+      const validationErrors = intakeWorkflow.intakeApprovalErrors(orderInput, review ? { diameters: reviewDiameters } : undefined);
       if (validationErrors.length) {
         return res.status(422).json({ success: false, code: 'intake_incomplete', error: validationErrors.map(entry => entry.message).join('\n'), errors: validationErrors });
       }
@@ -323,18 +387,35 @@ module.exports = function createIntakeReviewRouter(deps) {
       if (duplicate) {
         return res.status(409).json(sourceIdentityConflictPayload('intake', duplicate));
       }
-      const payload = intakeToOrderPayload(parsed, row.source || 'intake', customerOverride, row.raw_content || '');
+      const payload = intakeToOrderPayload(orderInput, row.source || 'intake', customerOverride, row.raw_content || '');
       if (!payload.customer?.name || payload.customer.name === 'Unidentified customer') {
         return res.status(422).json({ success: false, code: 'intake_incomplete', error: 'יש לבחור לקוח או להשלים את שם הלקוח לפני יצירת הזמנה', errors: [{ field: 'customer_name' }] });
       }
       const approve = db.transaction(() => {
+        if (review) {
+          const fresh = db.prepare('SELECT * FROM intake_log WHERE id=?').get(row.id);
+          documentReview.forApproval(fresh, reviewToken);
+        }
         saveCorrectionExample(row, originalParsed, parsed);
-        const result = createOrderFromPayload(payload);
+        const result = createOrderFromPayload(payload, review ? { machineAssignments: review.assignments } : undefined);
         db.prepare('UPDATE intake_log SET status=?,order_id=?,parsed_data=? WHERE id=?').run('approved', result.orderId, JSON.stringify(parsed), row.id);
+        if (review) {
+          const order = db.prepare('SELECT * FROM orders WHERE id=?').get(result.orderId);
+          const transition = assertOrderStatusTransition({ from: order.status, to: ORDER_STATUS.PRODUCTION_QUEUE, role: req.userRole });
+          const previous = orderStatusUndo.capture(db, result.orderId);
+          const actor = { userId: req.userId, userName: req.auth?.display_name || req.auth?.username };
+          writeOrderStatusTransition(db, order, transition, {
+            actorId: actor.userId, approvedBy: actor.userId, actorName: actor.userName,
+            reason: 'אישור ממסך קליטת הזמנות', auditLog: deps.auditLog,
+          });
+          orderStatusUndo.record(db, previous, { ...actor, reversible: true });
+          documentReview.saveVersion(row, review.version, parsed, result.orderId);
+        }
         return result;
       });
-      const result = approve();
+      const result = review ? approve.immediate() : approve();
       wsBroadcast('new_order', { orderNum: result.orderNum, orderId: result.orderId });
+      if (review) wsBroadcast('order_status', { id: result.orderId, status: ORDER_STATUS.PRODUCTION_QUEUE, orderNum: result.orderNum });
       res.json(result);
     } catch (error) {
       res.status(error.statusCode || 400).json({ success: false, error: error.message });
@@ -473,10 +554,10 @@ module.exports = function createIntakeReviewRouter(deps) {
 };
 
 module.exports.manifest = {
-  screens: [],
+  screens: ['intake-review.html'],
   access: { default: 'hidden', roles: { admin: 'edit' } },
   id: 'intake-review',
   label: 'אישור קליטה',
   consumes: [{ event: 'new_intake' }, { table: 'intake_log' }],
-  produces: [{ event: 'new_order' }, { table: 'external_shape_mappings' }],
+  produces: [{ event: 'new_order' }, { event: 'order_status' }, { table: 'external_shape_mappings' }],
 };

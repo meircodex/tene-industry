@@ -4,6 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "ci": "npm test && npm run test:portal-quality",
     "start": "node server.js",
     "start:local": "node scripts/start-local.js",
     "dev": "nodemon server.js",

@@ -79,6 +79,7 @@ const createIntakeRouter = require('./routes/intake');
 const createIntakeChannelsRouter = require('./routes/intakeChannels');
 const createIntakeTrainingRouter = require('./routes/intakeTraining');
 const createIntakeReviewRouter = require('./routes/intakeReview');
+const createIntakeConfigurationRouter = require('./routes/intakeConfiguration');
 const createAlertsRouter = require('./routes/alerts');
 const createCompaniesRouter = require('./routes/companies');
 const createPriorityRouter = require('./routes/priority');
@@ -185,6 +186,11 @@ app.get('/shapeCommercial.js', (_req, res) => {
 app.get('/shapeRecognition.js', (_req, res) => {
   res.type('application/javascript').sendFile(path.join(__dirname, 'modules', 'steel-rebar', 'shape-recognition.js'));
 });
+for (const asset of ['pdf.mjs', 'pdf.worker.mjs']) {
+  app.get('/intake-pdf/' + asset, (_req, res) => {
+    res.type('application/javascript').sendFile(require.resolve('pdfjs-dist/build/' + asset));
+  });
+}
 app.use(createMobileAppLinksRouter());
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -343,7 +349,7 @@ const allRouteFactories = [
   createCompaniesRouter, createAdminRouter, createLogisticsRouter, createPortalRouter,
   createPortalAdminRouter, createAlertsRouter, createAiRouter, createBvbsRouter,
   createPortalDocumentsRouter,
-  createSearchRouter, createIntakeChannelsRouter, createIntakeReviewRouter, createIntakeTrainingRouter,
+  createSearchRouter, createIntakeChannelsRouter, createIntakeReviewRouter, createIntakeTrainingRouter, createIntakeConfigurationRouter,
   createInventoryVisionRouter, createOrderDocumentsRouter, createOrderDeliveryCertificateRouter,
   createOrderPrintA4Router, createProductionMetricsRouter, createProductionShiftsRouter,
   createCatalogRouter, createPriorityRouter, createPriorityExportRouter, createBrandingRouter, createLicenseRouter,
@@ -396,6 +402,7 @@ const moduleMap = createModuleMapService({
     { file: 'routes/intake.js', factory: createIntakeRouter },
     { file: 'routes/intakeChannels.js', factory: createIntakeChannelsRouter },
     { file: 'routes/intakeReview.js', factory: createIntakeReviewRouter },
+    { file: 'routes/intakeConfiguration.js', factory: createIntakeConfigurationRouter },
     { file: 'routes/intakeTraining.js', factory: createIntakeTrainingRouter },
     { file: 'routes/inventory.js', factory: createInventoryRouter },
     { file: 'routes/materialAllocationPlanning.js', factory: createMaterialAllocationPlanningRouter },
@@ -820,7 +827,10 @@ app.use('/api', requireModule('intake'), createIntakeReviewRouter({
   intakeToOrderPayload,
   intakeWorkflow,
   intake,
+  auditLog,
 }));
+
+app.use('/api', requireModule('intake'), createIntakeConfigurationRouter({ db, requireAnyRole }));
 
 app.use('/api', requireModule('intake'), createIntakeChannelsRouter({
   db,
@@ -829,6 +839,7 @@ app.use('/api', requireModule('intake'), createIntakeChannelsRouter({
   intake,
   webhookLimiter,
   verifyWhatsAppSignature,
+  getSetting,
   wsBroadcast,
 }));
 
@@ -950,6 +961,7 @@ function getOpenAiApiKey() {
 const scheduler = createScheduler({
   db,
   intake,
+  intakeAiEnabled: INTAKE_AI_ENABLED,
   settingsService,
   getSetting,
   createAlert,

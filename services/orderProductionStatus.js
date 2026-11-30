@@ -4,6 +4,20 @@ const { ORDER_STATUS, normalizeOrderStatus } = require('../status-contracts');
 const workspace = require('../public/order-workspace');
 const { bucketCondition } = require('./orderWorkspace');
 
+// Call inside the order transaction, after validating and applying any linked
+// corrections. Intake uses the same approval fields and order audit trail.
+function writeOrderStatusTransition(db, order, transition, { actorId, approvedBy, actorName, reason, auditLog }) {
+  const approvedAt = transition.isApproval ? new Date().toISOString() : null;
+  db.prepare(`UPDATE orders SET status=?, workspace_version=workspace_version+1,
+    stable_order_id=COALESCE(stable_order_id, order_num), approved_by=CASE WHEN ? THEN ? ELSE approved_by END,
+    approved_at=CASE WHEN ? THEN ? ELSE approved_at END WHERE id=?`)
+    .run(transition.to, Number(transition.isApproval), approvedBy || null, Number(transition.isApproval), approvedAt, order.id);
+  auditLog('order', order.id, order.order_num, 'status_change', 'status', order.status, transition.to, reason || null, actorId || null, actorName || null);
+  if (transition.isApproval) {
+    auditLog('order', order.id, order.order_num, 'manager_approval', 'approved_by', null, approvedBy || null, null, actorId || null, actorName || null);
+  }
+}
+
 // Orders owns the order transition; Production supplies the accepted work event.
 function markOrderProductionStarted(db, orderId, actor = {}) {
   return db.transaction(() => {
@@ -33,4 +47,4 @@ function reconcileQueuedProduction(db) {
   })();
 }
 
-module.exports = { markOrderProductionStarted, reconcileQueuedProduction };
+module.exports = { markOrderProductionStarted, reconcileQueuedProduction, writeOrderStatusTransition };
