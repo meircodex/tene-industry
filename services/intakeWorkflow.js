@@ -723,7 +723,7 @@ function distributeSurplusToEndSegments(sourceSegments, reportedLengthMm) {
   };
 }
 
-function intakeApprovalErrors(parsed = {}) {
+function intakeApprovalErrors(parsed = {}, { diameters = SUPPORTED_DIAMETERS } = {}) {
   const errors = [];
   const items = Array.isArray(parsed.items) ? parsed.items : [];
   if (!items.length) errors.push({ field: 'items', message: 'לא זוהו פריטים להזמנה' });
@@ -731,7 +731,7 @@ function intakeApprovalErrors(parsed = {}) {
     const item = normalizeIntakeItem(source || {});
     const add = (field, message) => errors.push({ item_index: index, field, message: `שורה ${index + 1}: ${message}` });
     if (!Number.isSafeInteger(item.qty) || item.qty <= 0) add('quantity', 'יש להשלים כמות שלמה וחיובית');
-    if (!SUPPORTED_DIAMETERS.has(item.diameter)) add('diameter', 'יש לבחור קוטר ברזל תקין');
+    if (!diameters.has(item.diameter)) add('diameter', 'יש לבחור קוטר ברזל תקין');
     if (!Number.isFinite(item.length) || item.length <= 0) add('total_length_mm', 'יש להשלים אורך');
     const shape = firstTextValue(source?.shape_name, source?.shapeName, source?.shape, source?.shapeId);
     if ((!shape && !source?.sides?.length && !source?.segments?.length) || /^(unknown|unidentified|לא ידוע)$/i.test(shape)) add('shape_name', 'יש לזהות את הצורה');

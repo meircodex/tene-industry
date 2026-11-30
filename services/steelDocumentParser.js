@@ -351,7 +351,15 @@ function parseTassaRow(row, index) {
 
 function parseTassaEasybar(tokens, input = {}) {
   const rows = reconstructTassaRows(tokens);
-  const items = rows.map(parseTassaRow);
+  const pageSizes = new Map((input.pages || []).map((page, index) => [
+    Number(page.pageNumber || page.page || index + 1), { width: Number(page.width), height: Number(page.height) },
+  ]));
+  const items = rows.map((row, index) => {
+    const item = parseTassaRow(row, index);
+    const size = pageSizes.get(row.page);
+    if (size?.width > 0 && size.height > 0) item.source_ref.page_size = size;
+    return item;
+  });
   return {
     items,
     row_reconstruction: rows.map((row, index) => ({ index, page: row.page, bbox: row.bbox, text: row.text })),

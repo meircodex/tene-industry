@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <script src="/user-messages.js?v=1"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>מהמייל לרצפה</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/intake-review.css">
+  <script defer src="/auth-client.js"></script>
+  <script defer src="/display-units.js"></script>
+  <script defer src="/shape-renderer.js"></script>
+  <script defer src="/intake-review.js"></script>
+</head>
+<body class="intake-review">
+  <header class="review-header">
+    <div class="review-brand"><bdi dir="ltr">IronBend</bdi><span>קליטת הזמנות</span></div>
+    <a href="/intake.html">למסך הקליטה הקיים</a>
+  </header>
+  <main>
+    <div class="review-heading">
+      <h1>מהמייל לרצפה</h1>
+      <div id="document-meta" class="document-meta"></div>
+    </div>
+    <div id="review-message" class="review-message" role="status" hidden></div>
+    <div class="review-grid">
+      <section class="review-panel review-source" aria-labelledby="source-title">
+        <div class="panel-heading">
+          <h2 id="source-title">מסמך המקור</h2>
+          <span id="source-filename"></span>
+        </div>
+        <div class="source-navigation" id="source-navigation" hidden>
+          <button id="pdf-previous" type="button" class="review-quiet">עמוד קודם</button>
+          <span id="pdf-page-number"></span>
+          <button id="pdf-next" type="button" class="review-quiet">עמוד הבא</button>
+        </div>
+        <div id="source-viewport" class="review-scroll source-viewport" tabindex="0" aria-label="תצוגת מסמך המקור">
+          <div id="source-body"><p class="review-empty">בחרו קליטה כדי לראות את מסמך המקור.</p></div>
+        </div>
+        <div id="source-evidence" class="source-evidence" aria-live="polite"></div>
+      </section>
+      <section class="review-panel review-lines" aria-labelledby="lines-title">
+        <div class="panel-heading lines-heading">
+          <h2 id="lines-title">שורות שחולצו</h2>
+          <label class="filter-label"><input id="only-problems" type="checkbox"> רק שורות בעייתיות</label>
+        </div>
+        <div class="scroll-frame" id="line-scroll-frame">
+          <div class="review-scroll line-scroll" tabindex="0" aria-label="טבלת שורות שחולצו">
+            <table>
+              <thead>
+                <tr><th scope="col">סימון</th><th scope="col">קוטר</th><th scope="col">קוד צורה</th><th scope="col">מידות</th><th scope="col">כמות</th><th scope="col">אורך</th><th scope="col">משקל</th><th scope="col">מכונה</th><th scope="col">בדיקה</th></tr>
+              </thead>
+              <tbody id="line-items"></tbody>
+            </table>
+          </div>
+          <span class="scroll-hint" aria-hidden="true"></span>
+        </div>
+        <p id="line-empty" class="review-empty">בחרו קליטה כדי לראות את השורות שחולצו.</p>
+        <div id="line-summary" class="line-summary"></div>
+      </section>
+      <aside class="review-panel review-inbox" aria-labelledby="inbox-title">
+        <div class="panel-heading">
+          <h2 id="inbox-title">הזמנות נכנסות</h2>
+          <button type="button" id="refresh-inbox" class="review-quiet">רענן</button>
+        </div>
+        <div id="inbox-list" class="inbox-list"><p class="review-empty">טוען הזמנות נכנסות…</p></div>
+        <button type="button" id="poll-email" class="review-quiet poll-button">בדוק דואר נכנס</button>
+      </aside>
+      <section class="review-panel review-journal" aria-labelledby="journal-title">
+        <div class="panel-heading"><h2 id="journal-title">יומן עריכות</h2></div>
+        <ol id="edit-history" class="edit-history"></ol>
+        <p id="journal-empty" class="review-empty">אין עריכות בקליטה שנבחרה.</p>
+      </section>
+    </div>
+    <footer class="review-actions">
+      <p id="production-help">בחרו קליטה כדי להתחיל את הבדיקה.</p>
+      <div class="action-buttons">
+        <button type="button" id="print-labels" disabled>הדפס תגיות</button>
+        <button type="button" id="export-bvbs">ייצוא למכונה</button>
+        <button type="button" id="send-production" class="review-primary" aria-describedby="production-help" disabled>שלח לייצור</button>
+      </div>
+    </footer>
+  </main>
+  <dialog id="edit-dialog" aria-labelledby="edit-title">
+    <form id="edit-form">
+      <div class="panel-heading"><h2 id="edit-title">תיקון שורה</h2></div>
+      <div class="edit-fields">
+        <label>סימון <input name="mark" dir="ltr" maxlength="120"></label>
+        <label>קוטר <input name="diameter" dir="ltr" type="number" step="any" min="0"></label>
+        <label>קוד צורה <input name="shapeCode" dir="ltr" maxlength="100"></label>
+        <label>כמות <input name="quantity" dir="ltr" type="number" step="1" min="1"></label>
+        <label>אורך <span id="length-unit"></span><input name="lengthMm" dir="ltr" type="number" step="any" min="0"></label>
+        <label>מידות <span id="sides-unit"></span><input name="sides" dir="ltr" placeholder="להפריד בפסיקים"></label>
+        <label>זוויות בין הצלעות <input name="angles" dir="ltr" placeholder="להפריד בפסיקים"></label>
+        <label>מכונה <select name="preferredMachineId"></select></label>
+        <label>דרגת פלדה <input name="grade" dir="ltr" maxlength="80"></label>
+        <label>קוטר פין <span id="pin-unit"></span><input name="pinDiameterMm" dir="ltr" type="number" min="0"></label>
+        <label class="filter-label edit-check"><input name="outerDimensions" type="checkbox"> המידות הן מידות חיצוניות</label>
+        <label id="accept-weight" class="filter-label"><input name="acceptCalculatedWeight" type="checkbox"> אישור המשקל המחושב מול המקור</label>
+        <label class="edit-reason">סיבת התיקון <textarea name="reason" required maxlength="500" rows="2"></textarea></label>
+      </div>
+      <p id="edit-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="edit-cancel">ביטול</button>
+        <button type="submit" id="edit-save" class="review-primary">שמור תיקון</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <form id="export-form">
+      <div class="panel-heading"><h2 id="export-title">ייצוא למכונה</h2></div>
+      <div class="edit-fields">
+        <label class="edit-check">מכונה ופורמט <select id="export-machine" required></select></label>
+      </div>
+      <p id="export-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="export-cancel">ביטול</button>
+        <button type="submit" id="export-submit" class="review-primary">הורד קובץ</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

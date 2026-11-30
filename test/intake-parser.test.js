@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const axios = require('axios');
+const { Readable } = require('node:stream');
 const { parseOCRText, runOCR } = require('../intake');
 
 test('OCR parser extracts a simple rebar row', () => {
@@ -92,4 +93,43 @@ test('קליטה ממייל שומרת את ההזמנה ביומן לפני ס�
   assert.equal(logged.source, 'email');
   assert.equal(logged.raw_content, text);
   assert.deepEqual(JSON.parse(logged.parsed_data), results[0]);
+});
+
+test('תיבת דוגמה מוגדרת משמרת תמונה מצורפת בלי מפתח זיהוי וללא שורה כפולה', async t => {
+  const Database = require('better-sqlite3');
+  const { ImapFlow } = require('imapflow');
+  const { pollEmail } = require('../intake');
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE intake_log (source TEXT,source_system TEXT,external_id TEXT,raw_content TEXT,
+    parsed_data TEXT,original_filename TEXT,original_mime TEXT,original_data_url TEXT,status TEXT,UNIQUE(source_system,external_id))`);
+  const exampleImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYvQAAAAASUVORK5CYII=', 'base64');
+  t.mock.method(ImapFlow.prototype, 'connect', async () => {});
+  t.mock.method(ImapFlow.prototype, 'getMailboxLock', async name => {
+    assert.equal(name, 'EXAMPLE');
+    return { release() {} };
+  });
+  t.mock.method(ImapFlow.prototype, 'search', async () => [1]);
+  t.mock.method(ImapFlow.prototype, 'fetchOne', async (_id, query) => {
+    assert.equal(query.bodyStructure, true);
+    return { source: Buffer.from('הזמנת דוגמה'), envelope: { messageId: '<example@mail.invalid>', subject: 'דוגמה' },
+      bodyStructure: { type: 'multipart/mixed', childNodes: [{ part: '2', type: 'image/png', disposition: 'attachment', size: exampleImage.length }] } };
+  });
+  t.mock.method(ImapFlow.prototype, 'download', async (_uid, part) => {
+    assert.equal(part, '2');
+    return { meta: { filename: 'example.png' }, content: Readable.from([exampleImage]) };
+  });
+  t.mock.method(ImapFlow.prototype, 'messageFlagsAdd', async () => {
+    assert.equal(db.prepare('SELECT count(*) AS count FROM intake_log').get().count, 1);
+  });
+  t.mock.method(ImapFlow.prototype, 'logout', async () => {});
+  const external = t.mock.method(axios, 'post', async () => assert.fail('no OCR expected'));
+  const settings = { host: 'mail.invalid', user: 'example', pass: 'example', channelId: 1, folder: 'EXAMPLE', reportFailures: true };
+  assert.equal((await pollEmail(db, settings)).length, 1);
+  assert.equal((await pollEmail(db, settings)).length, 0);
+  const stored = db.prepare('SELECT * FROM intake_log').get();
+  assert.equal(stored.original_filename, 'example.png');
+  assert.equal(stored.status, 'pending_review');
+  assert.equal(stored.original_data_url, 'data:image/png;base64,' + exampleImage.toString('base64'));
+  assert.equal(external.mock.callCount(), 0);
 });

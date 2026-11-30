@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const cron = require('node-cron');
 const { createBackupService } = require('../services/backup');
+const { configuredChannels, pollConfiguredEmail } = require('../services/intakeConfiguration');
 
 function required(name, value) {
   if (!value) throw new Error(`jobs/scheduler missing dependency: ${name}`);
@@ -57,16 +58,21 @@ function createScheduler(deps) {
   }
 
   async function runEmailPoll() {
-    const host = getSetting('EMAIL_IMAP_HOST');
-    if (!host) return;
     try {
-      const results = await intake.pollEmail(db, {
-        host,
-        user: getSetting('EMAIL_IMAP_USER'),
-        pass: getSetting('EMAIL_IMAP_PASS'),
-        port: getSetting('EMAIL_IMAP_PORT') || 993,
-        geminiKey: getSetting('GEMINI_API_KEY') || process.env.GEMINI_API_KEY,
-      });
+      const channels = deps.intakeAiEnabled === undefined ? null : configuredChannels(db, 'imap');
+      const geminiKey = getSetting('GEMINI_API_KEY') || process.env.GEMINI_API_KEY;
+      let results;
+      if (channels !== null) {
+        if (!deps.intakeAiEnabled) return;
+        ({ results } = await pollConfiguredEmail(db, intake, channels, { geminiKey, visionKey: getSetting('GOOGLE_VISION_API_KEY') }));
+      } else {
+        const host = getSetting('EMAIL_IMAP_HOST');
+        if (!host) return;
+        results = await intake.pollEmail(db, {
+          host, user: getSetting('EMAIL_IMAP_USER'), pass: getSetting('EMAIL_IMAP_PASS'),
+          port: getSetting('EMAIL_IMAP_PORT') || 993, geminiKey,
+        });
+      }
       if (results.length) {
         wsBroadcast('new_intake_email', { count: results.length });
         console.log(`[Email] ${results.length} הזמנות חדשות נמצאו`);

@@ -8,6 +8,7 @@ const { ensureCoreSchema } = require('../db/coreSchema');
 const industry = require('../modules/steel-rebar');
 const createBvbsRouter = require('../routes/bvbs');
 const { createOrderNumberAllocator } = require('../services/orderNumbers');
+const { checksum, exportMachineBatch } = require('../modules/steel-rebar/bvbs');
 
 // BVBS Guideline 3.1, BF2D examples 2 and 3 (pp. 20–21).
 // https://www.bvbs.de/wp-content/uploads/2024/01/BVBS-Guideline-Data-Exchange-Reinforcement-Data-3.1-Engl_20210614.pdf
@@ -16,6 +17,22 @@ const lines = [
   'BF2D@HjTestPDF@r417@ia@p1@l1224@n10@e1.087@d12@gB500A@s48@v@Gl100@w90@l300@w45@l424@w-45@l300@w-90@l100@w0@C82@',
 ];
 const content = lines.join('\r\n');
+
+test('machine export validates format, geometry, ASCII and the published checksum example', () => {
+  assert.equal(checksum('abcde@C'), 78);
+  for (const line of lines) {
+    assert.equal(industry.parseBVBS(line).items[0].checksum_valid, true);
+    assert.equal(industry.parseBVBS(line.replace('@n10@', '@n11@')).items[0].checksum_valid, false);
+  }
+  const example = { mark: 'EX-01', shapeCode: '100', diameter: 12, quantity: 20, lengthMm: 2400, sides: [2400], angles: [], grade: 'B500B' };
+  for (const bad of [{ ...example, diameter: 13 }, { ...example, quantity: 2.2 }, { ...example, sides: [2400, 300] }]) {
+    for (const format of ['bvbs-2.0', 'bvbs-3.0', 'csv']) assert.throws(() => exportMachineBatch([bad], format), RangeError);
+  }
+  for (const format of ['bvbs-2.0', 'bvbs-3.0']) {
+    assert.throws(() => exportMachineBatch([{ ...example, mark: 'EX@01' }], format), /ASCII/);
+    assert.throws(() => exportMachineBatch([{ ...example, sides: [400, 2000], angles: [90] }], format), /פין/);
+  }
+});
 
 async function fixture(t) {
   const db = new Database(':memory:');

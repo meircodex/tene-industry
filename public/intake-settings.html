@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <script src="/user-messages.js?v=1"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>הגדרות קליטה וייצור</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/intake-review.css">
+  <link rel="stylesheet" href="/intake-settings.css">
+  <script defer src="/auth-client.js"></script>
+  <script defer src="/display-units.js"></script>
+  <script defer src="/intake-settings.js"></script>
+</head>
+<body class="intake-review intake-settings">
+  <header class="review-header">
+    <div class="review-brand"><bdi dir="ltr">IronBend</bdi><span>ניהול מערכת</span></div>
+    <a href="/admin.html">חזרה לניהול מערכת</a>
+  </header>
+  <main>
+    <div class="review-heading"><h1>הגדרות קליטה וייצור</h1></div>
+    <p id="settings-status" class="review-message" role="status">טוען הגדרות…</p>
+    <div class="settings-grid" id="settings-content" hidden>
+      <section class="review-panel" aria-labelledby="channel-title">
+        <div class="panel-heading"><h2 id="channel-title">ערוצי קליטה</h2><button id="add-channel" class="review-primary" type="button">הוסף ערוץ</button></div>
+        <ul class="settings-list" id="channel-list"></ul>
+      </section>
+      <section class="review-panel" aria-labelledby="machine-title">
+        <div class="panel-heading"><h2 id="machine-title">מכונות</h2><button id="add-machine" class="review-primary" type="button">הוסף מכונה</button></div>
+        <ul class="settings-list" id="machine-list"></ul>
+      </section>
+    </div>
+  </main>
+  <dialog id="settings-dialog" aria-labelledby="settings-dialog-title">
+    <form id="settings-form">
+      <div class="panel-heading"><h2 id="settings-dialog-title"></h2></div>
+      <div class="edit-fields" id="settings-fields"></div>
+      <p class="form-error" id="settings-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="settings-cancel">ביטול</button>
+        <button type="submit" class="review-primary" id="settings-save">שמור הגדרה</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form id="delete-form">
+      <div class="panel-heading"><h2 id="delete-title">מחיקת ערוץ קליטה</h2></div>
+      <p class="review-empty" id="delete-message"></p>
+      <div class="dialog-actions">
+        <button type="button" id="delete-cancel">ביטול</button>
+        <button type="submit" id="delete-confirm">מחק ערוץ</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

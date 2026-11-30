@@ -87,7 +87,7 @@ function createOrderFactory(db, { generateOrderNum, industry }) {
     return industry.weightPerUnit({ diameter, total_length_mm: totalLengthMm });
   }
 
-  function createOrderFromPayload(payload) {
+  function createOrderFromPayload(payload, { machineAssignments } = {}) {
     const { customer = {}, order = {}, pallets = [] } = payload || {};
     const deliveryDate=resolveOrderDeliveryDate(order.deliveryDate ?? order.delivery_date);
     if (!customer.name?.trim()) throw Object.assign(new Error('customer.name is required'), { statusCode: 400 });
@@ -189,6 +189,8 @@ function createOrderFactory(db, { generateOrderNum, industry }) {
 
     const orderId = orderResult.lastInsertRowid;
     const reservationItems = [];
+    const intakeMachine = machineAssignments && db.prepare(`SELECT m.id,m.name FROM machines m
+      JOIN intake_machine_profiles p ON p.machine_id=m.id WHERE m.id=? AND m.retired_at IS NULL AND p.enabled=1`);
 
     let globalItemSequence = 0;
     (pallets || []).forEach((pallet, idx) => {
@@ -215,7 +217,7 @@ function createOrderFactory(db, { generateOrderNum, industry }) {
           : ((item.sides && item.sides.length) ? item.sides : (item.length ? [item.length] : []));
         const totalLengthMm = meshMetrics ? meshMetrics.totalLengthMm : pileCageMetrics ? pileCageMetrics.physicalLengthMm : liftMetrics ? liftMetrics.barLengthMm : isSpiralLike
           ? (sourceLengthMm || spiralCutLengthMm(spiral.spiralDiameterMm, spiral.turns))
-          : (sides.reduce((s, v) => s + Number(v), 0) || Number(item.length) || 0);
+          : ((intakeMachine && sourceLengthMm) || sides.reduce((s, v) => s + Number(v), 0) || Number(item.length) || 0);
         const angles = item.angles || [];
         const segmentsArr = meshMetrics || pileCageMetrics || liftMetrics || isSpiralLike
           ? []
@@ -244,7 +246,9 @@ function createOrderFactory(db, { generateOrderNum, industry }) {
         // Waste is an order-level billing adjustment only. Production must use
         // the ordered item quantity without adding or rounding a percentage.
         const productionQty = item.qty || 1;
-        const machine = assignResource(item.diameter);
+        const assigned = intakeMachine?.get(machineAssignments[globalItemSequence - 1]);
+        if (machineAssignments && !assigned) throw Object.assign(new Error('המכונה שנבחרה אינה פעילה'), { statusCode: 409 });
+        const machine = assigned?.name ?? assignResource(item.diameter);
 
         const totalWeight = meshMetrics?Number((weightPerUnit*(item.qty||1)).toFixed(3)):weightPerUnit * (item.qty || 1);
         const reviewNotes = Array.isArray(item.reviewNotes || item.review_notes) ? (item.reviewNotes || item.review_notes) : [];
@@ -274,8 +278,8 @@ function createOrderFactory(db, { generateOrderNum, industry }) {
           structFloor,
           sheetNum,
         });
-        const itemResult = db.prepare(`INSERT INTO items (pallet_id,order_id,shape_snapshot_json,shape_id,shape_name,diameter,spiral_diameter_mm,spiral_turns,segments,total_length_mm,quantity,production_qty,weight_per_unit,total_weight,note,review_status,review_notes,struct_element,struct_floor,sheet_num,source_item_number,source_row_number,sort_order,machine,is_3d)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        const itemResult = db.prepare(`INSERT INTO items (pallet_id,order_id,shape_snapshot_json,shape_id,shape_name,diameter,spiral_diameter_mm,spiral_turns,segments,total_length_mm,quantity,production_qty,weight_per_unit,total_weight,note,review_status,review_notes,struct_element,struct_floor,sheet_num,source_item_number,source_row_number,sort_order,machine,is_3d,machine_id)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .run(pr.lastInsertRowid, orderId, shapeSnapshot, item.shapeId, persistedShapeName, item.diameter,
             isSpiralLike ? (spiral.spiralDiameterMm || null) : null,
             isSpiralLike ? (spiral.turns || null) : null,
@@ -284,7 +288,7 @@ function createOrderFactory(db, { generateOrderNum, industry }) {
             itemNote, reviewStatus, reviewNotesJson, structElement, structFloor, sheetNum,
             sourceItemNumber === null || sourceItemNumber === undefined ? null : String(sourceItemNumber).trim() || null,
             sourceRowNumber, sortOrder, machine,
-            item.is_3d ? 1 : 0);
+            item.is_3d ? 1 : 0, assigned?.id ?? null);
         db.prepare('UPDATE items SET item_uid=? WHERE id=?').run(buildOrderItemUid(orderId, itemResult.lastInsertRowid), itemResult.lastInsertRowid);
         reservationItems.push({
           display_sequence: globalItemSequence,

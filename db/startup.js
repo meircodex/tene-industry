@@ -6,6 +6,8 @@ const { ensureVehicleCompatibility } = require('./vehicleMigrations');
 const { seedLegacyDiameterCatalog } = require('../services/materialCatalog');
 const { ensureCustomerIdentityConstraints } = require('../services/customerIdentity');
 const { ensureCustomerMergeSchema } = require('./customerMergeSchema');
+const { ensureIntakeReviewDocumentSchema } = require('../services/intakeReviewDocument');
+const { ensureIntakeConfigurationSchema } = require('../services/intakeConfiguration');
 
 function ensureRawMaterialVerificationStatusConstraint(db) {
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='raw_material'").get()?.sql || '';
@@ -62,6 +64,8 @@ function ensureRawMaterialVerificationStatusConstraint(db) {
 
 function runCoreMigrations(db) {
   ensureCustomerMergeSchema(db);
+  ensureIntakeReviewDocumentSchema(db);
+  ensureIntakeConfigurationSchema(db);
   // ── MIGRATIONS (safe column additions) ────────────────────────────
   function addCol(table, col, def) {
     const cols = db.pragma(`table_info(${table})`).map(c => c.name);

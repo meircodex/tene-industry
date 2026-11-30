@@ -5,6 +5,14 @@
 }(typeof window !== 'undefined' ? window : globalThis, function buildDisplayUnits() {
   'use strict';
 
+  const DISPLAY_UNITS = Object.freeze({ mm: 'מ״מ', cm: 'ס״מ', kg: 'ק״ג' });
+
+  /** @param {keyof typeof DISPLAY_UNITS} unit */
+  function formatIntakeUnit(unit) {
+    if (!Object.hasOwn(DISPLAY_UNITS, unit)) throw new RangeError('unsupported intake unit');
+    return DISPLAY_UNITS[unit];
+  }
+
   function finiteNumber(value) {
     if (value === null || value === undefined || String(value).trim() === '') return null;
     const number = Number(value);
@@ -52,14 +60,14 @@
     const centimeters = millimetersToCentimeters(value);
     if (centimeters === null) return options.fallback ?? '—';
     const number = formatNumber(centimeters, options);
-    return options.withUnit === false ? number : `${number} ס״מ`;
+    return options.withUnit === false ? number : `${number} ${formatIntakeUnit('cm')}`;
   }
 
   function formatSteelDiameterMm(value, options = {}) {
     const number = finiteNumber(value);
     if (number === null) return options.fallback ?? '—';
     const formatted = formatNumber(number, { ...options, maximumFractionDigits: options.maximumFractionDigits ?? 1 });
-    return options.withUnit === false ? formatted : `Ø${formatted} מ״מ`;
+    return options.withUnit === false ? formatted : `Ø${formatted} ${formatIntakeUnit('mm')}`;
   }
 
   // Read-only diagram layout. These helpers never change manufacturing lengths
@@ -170,6 +178,7 @@
     overlappingSegments,
     rectangularLoopParts,
     finiteNumber,
+    formatIntakeUnit,
     millimetersToCentimeters,
     centimetersToMillimeters,
     signedAngleDegrees,

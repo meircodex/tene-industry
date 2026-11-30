@@ -44,4 +44,13 @@ function rebarKgPerMeter(diameter) {
   return REBAR_KG_PER_M[d] ?? (d * d * 0.00617);
 }
 
-module.exports = { REBAR_WEIGHTS, REBAR_KG_PER_M, VALID_DIAMETERS, rebarKgPerMeter };
+// Intake review uses the formula specified for the document comparison.
+// Integer hundredths keep subtotals equal to the displayed row weights.
+function intakeWeightHundredths({ diameter, lengthMm, quantity }) {
+  if (!VALID_DIAMETERS.includes(diameter) || !Number.isFinite(lengthMm) || lengthMm <= 0
+    || !Number.isSafeInteger(quantity) || quantity <= 0) return null;
+  const hundredths = Math.round((lengthMm / 1000) * (diameter ** 2 / 162) * quantity * 100);
+  return Number.isSafeInteger(hundredths) ? hundredths : null;
+}
+
+module.exports = { REBAR_WEIGHTS, REBAR_KG_PER_M, VALID_DIAMETERS, rebarKgPerMeter, intakeWeightHundredths };

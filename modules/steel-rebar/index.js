@@ -16,7 +16,7 @@ const {
   normalizeFactorySegments,
   normalizeFactoryShapeName,
 } = require('./shapes');
-const { parseBVBS, parseBVBSLine } = require('./bvbs');
+const { parseBVBS, parseBVBSLine, exportMachineBatch } = require('./bvbs');
 const { calculatePileCage } = require('./pile-cage-engine');
 
 function weightPerUnit(item = {}) {
@@ -53,6 +53,7 @@ module.exports = {
   normalizeSegments: normalizeFactorySegments,
   normalizeShapeName: normalizeFactoryShapeName,
   parseBatchFile: parseBVBS,
+  exportMachineBatch,
   weightPerUnit,
   priceDimension: 'diameter',
   itemFields: [
